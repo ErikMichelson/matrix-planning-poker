@@ -13,6 +13,7 @@
     "voteCount": "{{count}} / {{total}} votes",
     "roundChanged": "The round has changed. Close this dialog and reopen it to edit the current label.",
     "noRoundPermission": "You don't have permission in this room to modify planning poker rounds.",
+    "noVotePermission": "You don't have permission in this room to vote in planning poker rounds.",
     "noActiveRound": "There's no active planning poker round yet.",
     "currentRound": "Current round:",
     "unlabeledRound": "No label provided",

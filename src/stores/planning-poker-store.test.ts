@@ -357,8 +357,9 @@ it.each([
 it.each(['@alice:example.org', '@bob:example.org'])(
   'recognizes room version 12 creators, including additional creators: %s',
   (creator) => {
-    widgetApi.mockSendStateEvent(powerEvent({ state_default: 1000 }));
+    widgetApi.mockSendStateEvent(powerEvent({ state_default: 1000, events_default: 1000 }));
     expect(store.getState().canModifyRounds).toBe(false);
+    expect(store.getState().canVote).toBe(false);
     widgetApi.mockSendStateEvent({
       ...roundEvent('$create', false, 1),
       type: STATE_EVENT_CREATE,
@@ -366,6 +367,7 @@ it.each(['@alice:example.org', '@bob:example.org'])(
       content: { room_version: '12', additional_creators: ['@alice:example.org'] },
     });
     expect(store.getState().canModifyRounds).toBe(true);
+    expect(store.getState().canVote).toBe(true);
   },
 );
 
@@ -376,6 +378,94 @@ it('does not infer permission without the current user ID', () => {
   const anonymousStore = createPlanningPokerStore(api);
   const stop = anonymousStore.getState().connect();
   expect(anonymousStore.getState().canModifyRounds).toBe(false);
+  expect(anonymousStore.getState().canVote).toBe(false);
   stop();
   api.stop();
+});
+
+it.each([
+  [{}, true],
+  [{ events_default: 1 }, false],
+  [{ users_default: 10, events_default: 10 }, true],
+  [{ users_default: 10, users: { '@alice:example.org': 0 }, events_default: 10 }, false],
+  [{ state_default: 100 }, true],
+  [{ events_default: 100, events: { [PLANNING_POKER_CARD_EVENT]: 0 } }, true],
+  [{ users_default: 50, events_default: 0, events: { [PLANNING_POKER_CARD_EVENT]: 51 } }, false],
+  [{ users_default: 50, events_default: 100, events: { [PLANNING_POKER_CARD_EVENT]: 50 } }, true],
+])('checks voting power using room-event defaults and overrides: %j', (content, allowed) => {
+  widgetApi.mockSendStateEvent(powerEvent(content));
+  expect(store.getState().canVote).toBe(allowed);
+});
+
+it('tracks voting permissions independently of round-management permissions', () => {
+  expect(store.getState().canVote).toBe(false);
+  widgetApi.mockSendStateEvent(
+    powerEvent({ state_default: 0, events: { [PLANNING_POKER_CARD_EVENT]: 50 } }),
+  );
+  expect(store.getState().canModifyRounds).toBe(true);
+  expect(store.getState().canVote).toBe(false);
+
+  widgetApi.mockSendStateEvent(powerEvent({ state_default: 50, events_default: 0 }));
+  expect(store.getState().canModifyRounds).toBe(false);
+  expect(store.getState().canVote).toBe(true);
+});
+
+it('sends votes and rechecks permission when it is revoked or restored', async () => {
+  const sendRoomEvent = vi.spyOn(widgetApi, 'sendRoomEvent');
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  const vote = store.getState().vote;
+  expect(await vote('5', '$round')).toBe(false);
+  expect(sendRoomEvent).not.toHaveBeenCalled();
+
+  widgetApi.mockSendStateEvent(powerEvent({}));
+  expect(await vote('5', '$round')).toBe(true);
+  expect(sendRoomEvent).toHaveBeenCalledExactlyOnceWith(PLANNING_POKER_CARD_EVENT, {
+    value: '5',
+    'm.relates_to': { rel_type: 'm.reference', event_id: '$round' },
+  });
+  expect(store.getState().cards[0]?.value).toBe('5');
+
+  widgetApi.mockSendStateEvent(powerEvent({ events_default: 1 }));
+  expect(await vote('8', '$round')).toBe(false);
+  expect(sendRoomEvent).toHaveBeenCalledTimes(1);
+
+  widgetApi.mockSendStateEvent(powerEvent({}));
+  expect(await vote('8', '$round')).toBe(true);
+  expect(sendRoomEvent).toHaveBeenCalledTimes(2);
+});
+
+it('only votes in the displayed active round and preserves its identity after label edits', async () => {
+  const sendRoomEvent = vi.spyOn(widgetApi, 'sendRoomEvent');
+  widgetApi.mockSendStateEvent(powerEvent({}));
+  expect(await store.getState().vote('5', '$round')).toBe(false);
+
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  expect(await store.getState().vote('5', '$previous-round')).toBe(false);
+  expect(sendRoomEvent).not.toHaveBeenCalled();
+
+  widgetApi.mockSendStateEvent({
+    ...roundEvent('$edited', true, 2),
+    content: { active: true, label: 'Updated topic', round_id: '$round' },
+  });
+  expect(await store.getState().vote('5', '$round')).toBe(true);
+  expect(sendRoomEvent).toHaveBeenCalledExactlyOnceWith(PLANNING_POKER_CARD_EVENT, {
+    value: '5',
+    'm.relates_to': { rel_type: 'm.reference', event_id: '$round' },
+  });
+
+  widgetApi.mockSendStateEvent({
+    ...roundEvent('$closed', false, 3),
+    content: { active: false, round_id: '$round' },
+  });
+  expect(await store.getState().vote('8', '$round')).toBe(false);
+  expect(sendRoomEvent).toHaveBeenCalledTimes(1);
+});
+
+it('propagates failed vote sends without adding a card', async () => {
+  widgetApi.mockSendStateEvent(powerEvent({}));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.sendRoomEvent.mockRejectedValueOnce(new Error('Send failed'));
+
+  await expect(store.getState().vote('5', '$round')).rejects.toThrow('Send failed');
+  expect(store.getState().cards).toEqual([]);
 });

@@ -1,6 +1,7 @@
 import {
   compareOriginServerTS,
   getRoomMemberDisplayName,
+  hasRoomEventPower,
   hasStateEventPower,
   isValidCreateEventSchema,
   isValidPowerLevelStateEvent,
@@ -43,10 +44,12 @@ interface PlanningPokerState {
   joinedMemberCount: number;
   pendingRoundAction: RoundAction | undefined;
   canModifyRounds: boolean;
+  canVote: boolean;
   connect: () => () => void;
   startRound: (label?: string) => Promise<boolean>;
   revealRound: () => Promise<boolean>;
   updateRoundLabel: (label: string, expectedEventId: string) => Promise<boolean>;
+  vote: (value: PlanningPokerCardEvent['value'], expectedRoundId: string) => Promise<boolean>;
 }
 
 export type PlanningPokerStore = StoreApi<PlanningPokerState>;
@@ -83,10 +86,12 @@ export const createPlanningPokerStore = (widgetApi: WidgetApi): PlanningPokerSto
     joinedMemberCount: 0,
     pendingRoundAction: undefined,
     canModifyRounds: false,
+    canVote: false,
     connect: () => connect(context),
     startRound: (label = '') => startRound(context, label),
     revealRound: () => revealRound(context),
     updateRoundLabel: (label, expectedEventId) => updateRoundLabel(context, label, expectedEventId),
+    vote: (value, expectedRoundId) => vote(context, value, expectedRoundId),
   }));
   const context: PlanningPokerContext = {
     widgetApi,
@@ -131,7 +136,7 @@ const connect = (context: PlanningPokerContext): (() => void) => {
       context.widgetApi.observeStateEvents(STATE_EVENT_POWER_LEVELS).subscribe((event) => {
         if (isValidPowerLevelStateEvent(event)) {
           context.powerLevels = event.content;
-          updateRoundPermission(context);
+          updatePermissions(context);
         }
       }),
     );
@@ -139,7 +144,7 @@ const connect = (context: PlanningPokerContext): (() => void) => {
       context.widgetApi.observeStateEvents(STATE_EVENT_CREATE).subscribe((event) => {
         if (isValidCreateEventSchema(event)) {
           context.roomCreate = event;
-          updateRoundPermission(context);
+          updatePermissions(context);
         }
       }),
     );
@@ -164,10 +169,10 @@ const connect = (context: PlanningPokerContext): (() => void) => {
 };
 
 /**
- * Rechecks the user's power for the poker round state event, including room creators.
+ * Rechecks the user's power to manage rounds and vote, including room creators.
  * @param context The room store and its observed permission state.
  */
-const updateRoundPermission = (context: PlanningPokerContext) => {
+const updatePermissions = (context: PlanningPokerContext) => {
   const userId = context.widgetApi.widgetParameters?.userId;
   context.store.setState({
     canModifyRounds:
@@ -178,7 +183,34 @@ const updateRoundPermission = (context: PlanningPokerContext) => {
         userId,
         PLANNING_POKER_ROUND_EVENT,
       ),
+    canVote:
+      userId !== undefined &&
+      hasRoomEventPower(context.powerLevels, context.roomCreate, userId, PLANNING_POKER_CARD_EVENT),
   });
+};
+
+/**
+ * Sends a vote if the user is still allowed to vote in the displayed active round.
+ * @param context The room store and its event caches.
+ * @param value The selected card value.
+ * @param expectedRoundId The stable round ID shown when the card was selected.
+ * @returns True if sent, or false if voting is unavailable or the round changed.
+ * @throws Error If sending the vote fails.
+ */
+const vote = async (
+  context: PlanningPokerContext,
+  value: PlanningPokerCardEvent['value'],
+  expectedRoundId: string,
+): Promise<boolean> => {
+  const { canVote, round } = context.store.getState();
+  if (!canVote || !round?.content.active || getActiveRoundId(round) !== expectedRoundId) {
+    return false;
+  }
+  await context.widgetApi.sendRoomEvent(PLANNING_POKER_CARD_EVENT, {
+    value,
+    'm.relates_to': { rel_type: 'm.reference', event_id: expectedRoundId },
+  });
+  return true;
 };
 
 /**
