@@ -1,4 +1,10 @@
-import type { RoomEvent, StateEvent } from '@matrix-widget-toolkit/api';
+import {
+  STATE_EVENT_CREATE,
+  STATE_EVENT_POWER_LEVELS,
+  STATE_EVENT_ROOM_MEMBER,
+  type RoomEvent,
+  type StateEvent,
+} from '@matrix-widget-toolkit/api';
 import { mockWidgetApi, type MockedWidgetApi } from '@matrix-widget-toolkit/testing';
 import { Subject } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
@@ -44,7 +50,7 @@ const cardEvent = (
 
 const memberEvent = (userId: string, membership: string): StateEvent<unknown> => ({
   ...roundEvent('$member', true, 3),
-  type: 'm.room.member',
+  type: STATE_EVENT_ROOM_MEMBER,
   state_key: userId,
   content: { membership },
 });
@@ -259,7 +265,7 @@ it('updates member names without mutating a previously published card snapshot',
 
   widgetApi.mockSendStateEvent({
     ...roundEvent('$member', true, 3),
-    type: 'm.room.member',
+    type: STATE_EVENT_ROOM_MEMBER,
     state_key: '@alice:example.org',
     content: { membership: 'join', displayname: 'Alice' },
   });
@@ -313,7 +319,7 @@ it('counts a changed vote once and clears votes, but not membership, for a new r
 
 const powerEvent = (content: unknown): StateEvent<unknown> => ({
   ...roundEvent('$power', false, 1),
-  type: 'm.room.power_levels',
+  type: STATE_EVENT_POWER_LEVELS,
   content,
 });
 
@@ -355,7 +361,7 @@ it.each(['@alice:example.org', '@bob:example.org'])(
     expect(store.getState().canModifyRounds).toBe(false);
     widgetApi.mockSendStateEvent({
       ...roundEvent('$create', false, 1),
-      type: 'm.room.create',
+      type: STATE_EVENT_CREATE,
       sender: creator,
       content: { room_version: '12', additional_creators: ['@alice:example.org'] },
     });

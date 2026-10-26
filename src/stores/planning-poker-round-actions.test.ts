@@ -1,4 +1,8 @@
-import type { StateEvent, WidgetApi } from '@matrix-widget-toolkit/api';
+import {
+  STATE_EVENT_POWER_LEVELS,
+  type StateEvent,
+  type WidgetApi,
+} from '@matrix-widget-toolkit/api';
 import { mockWidgetApi, type MockedWidgetApi } from '@matrix-widget-toolkit/testing';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vite-plus/test';
 
@@ -44,7 +48,7 @@ beforeEach(() => {
   disconnect = store.getState().connect();
   widgetApi.mockSendStateEvent({
     ...roundEvent('$power', { active: false }),
-    type: 'm.room.power_levels',
+    type: STATE_EVENT_POWER_LEVELS,
     content: { users: { '@alice:example.org': 50 } },
   });
 });
@@ -188,7 +192,7 @@ it('supports clients which acknowledge without returning an event ID', async () 
 it('blocks starting and revealing if permission is revoked while the controls are open', async () => {
   widgetApi.mockSendStateEvent({
     ...roundEvent('$power-revoked', { active: false }),
-    type: 'm.room.power_levels',
+    type: STATE_EVENT_POWER_LEVELS,
     content: { users: { '@alice:example.org': 0 } },
   });
   expect(await store.getState().startRound('Not allowed')).toBe(false);

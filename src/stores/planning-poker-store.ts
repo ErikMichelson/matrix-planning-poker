@@ -1,9 +1,13 @@
 import {
+  compareOriginServerTS,
   getRoomMemberDisplayName,
   hasStateEventPower,
   isValidCreateEventSchema,
   isValidPowerLevelStateEvent,
   isValidRoomMemberStateEvent,
+  STATE_EVENT_CREATE,
+  STATE_EVENT_POWER_LEVELS,
+  STATE_EVENT_ROOM_MEMBER,
   type PowerLevelsStateEvent,
   type RoomEvent,
   type RoomMemberStateEventContent,
@@ -124,7 +128,7 @@ const connect = (context: PlanningPokerContext): (() => void) => {
       }),
     );
     subscriptions.push(
-      context.widgetApi.observeStateEvents('m.room.power_levels').subscribe((event) => {
+      context.widgetApi.observeStateEvents(STATE_EVENT_POWER_LEVELS).subscribe((event) => {
         if (isValidPowerLevelStateEvent(event)) {
           context.powerLevels = event.content;
           updateRoundPermission(context);
@@ -132,7 +136,7 @@ const connect = (context: PlanningPokerContext): (() => void) => {
       }),
     );
     subscriptions.push(
-      context.widgetApi.observeStateEvents('m.room.create').subscribe((event) => {
+      context.widgetApi.observeStateEvents(STATE_EVENT_CREATE).subscribe((event) => {
         if (isValidCreateEventSchema(event)) {
           context.roomCreate = event;
           updateRoundPermission(context);
@@ -140,7 +144,7 @@ const connect = (context: PlanningPokerContext): (() => void) => {
       }),
     );
     subscriptions.push(
-      context.widgetApi.observeStateEvents('m.room.member').subscribe((event) => {
+      context.widgetApi.observeStateEvents(STATE_EVENT_ROOM_MEMBER).subscribe((event) => {
         if (isValidRoomMemberStateEvent(event)) {
           context.roomMembers.set(event.state_key, event);
           context.store.setState({
@@ -304,7 +308,7 @@ const receiveRound = (
   // A confirmation can arrive after another client has already advanced the room state.
   context.pendingRoundAction?.observedEvents.set(event.event_id, event);
   const current = context.store.getState().round;
-  if (current !== undefined && current.origin_server_ts >= event.origin_server_ts) {
+  if (current !== undefined && compareOriginServerTS(current, event) >= 0) {
     console.warn('Unhandled planning poker round event', event);
     finishRoundAction(context);
     return;
@@ -323,7 +327,7 @@ const receiveCard = (context: PlanningPokerContext, event: RoomEvent<PlanningPok
   const events =
     context.cardEvents.get(roundId) ?? new Map<string, RoomEvent<PlanningPokerCardEvent>>();
   const existing = events.get(event.sender);
-  if (existing !== undefined && existing.origin_server_ts >= event.origin_server_ts) {
+  if (existing !== undefined && compareOriginServerTS(existing, event) >= 0) {
     return;
   }
   events.set(event.sender, event);

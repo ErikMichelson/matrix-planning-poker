@@ -1,4 +1,9 @@
-import { WidgetApiImpl } from '@matrix-widget-toolkit/api';
+import {
+  STATE_EVENT_CREATE,
+  STATE_EVENT_POWER_LEVELS,
+  STATE_EVENT_ROOM_MEMBER,
+  WidgetApiImpl,
+} from '@matrix-widget-toolkit/api';
 import { MuiThemeProvider, MuiWidgetApiProvider } from '@matrix-widget-toolkit/mui';
 import { Box } from '@mui/material';
 import { EventDirection, WidgetEventCapability } from 'matrix-widget-api';
@@ -18,9 +23,9 @@ const widgetApiPromise = WidgetApiImpl.create({
     WidgetEventCapability.forStateEvent(EventDirection.Receive, PLANNING_POKER_ROUND_EVENT),
     WidgetEventCapability.forRoomEvent(EventDirection.Send, PLANNING_POKER_CARD_EVENT),
     WidgetEventCapability.forRoomEvent(EventDirection.Receive, PLANNING_POKER_CARD_EVENT),
-    WidgetEventCapability.forStateEvent(EventDirection.Receive, 'm.room.member'),
-    WidgetEventCapability.forStateEvent(EventDirection.Receive, 'm.room.power_levels'),
-    WidgetEventCapability.forStateEvent(EventDirection.Receive, 'm.room.create'),
+    WidgetEventCapability.forStateEvent(EventDirection.Receive, STATE_EVENT_ROOM_MEMBER),
+    WidgetEventCapability.forStateEvent(EventDirection.Receive, STATE_EVENT_POWER_LEVELS),
+    WidgetEventCapability.forStateEvent(EventDirection.Receive, STATE_EVENT_CREATE),
   ],
 });
 
