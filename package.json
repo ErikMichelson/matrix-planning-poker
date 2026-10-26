@@ -11,7 +11,7 @@
     "fix": "vp check --fix"
   },
   "dependencies": {
-    "@matrix-widget-toolkit/api": "5.1.0",
+    "@matrix-widget-toolkit/api": "5.1.1",
     "@matrix-widget-toolkit/mui": "2.2.2",
     "@matrix-widget-toolkit/react": "2.1.2",
     "@mui/icons-material": "5.18.0",
