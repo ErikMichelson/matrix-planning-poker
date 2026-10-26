@@ -3,6 +3,8 @@ packages:
 
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@1.4.0
+  # Toolkit test helpers import Vitest directly; share Vite+'s runner and mocks.
+  vitest: 5.0.5
   # The toolkit and app must share the same i18n singleton and React context.
   i18next: 26.4.5
   react-i18next: 17.0.16

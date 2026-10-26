@@ -1,7 +1,7 @@
-import type { WidgetApi } from '@matrix-widget-toolkit/api';
+import { mockWidgetApi, type MockedWidgetApi } from '@matrix-widget-toolkit/testing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { createStore } from 'zustand/vanilla';
 
 import { createPlanningPokerStore } from '../stores/planning-poker-store';
@@ -10,6 +10,16 @@ import { PlanningPokerRoundLabel } from './planning-poker-round-label';
 import { RoundActionButtons } from './round-action-buttons';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+let widgetApi: MockedWidgetApi;
+
+beforeEach(() => {
+  widgetApi = mockWidgetApi();
+});
+
+afterEach(() => {
+  widgetApi.stop();
+});
 
 it.each([
   { active: false, pending: false, revealDisabled: true, startDisabled: false },
@@ -103,7 +113,7 @@ it('shows a clear placeholder for rounds without a label', () => {
 
 it.each([false, true])('shows the pencil only with permission to edit: %s', (canModifyRounds) => {
   const store = createStore(() => ({
-    ...createPlanningPokerStore({} as WidgetApi).getState(),
+    ...createPlanningPokerStore(widgetApi).getState(),
     canModifyRounds,
   }));
   const html = renderToStaticMarkup(
@@ -114,7 +124,7 @@ it.each([false, true])('shows the pencil only with permission to edit: %s', (can
 
 it('disables the label editor while a round action is pending', () => {
   const store = createStore(() => ({
-    ...createPlanningPokerStore({} as WidgetApi).getState(),
+    ...createPlanningPokerStore(widgetApi).getState(),
     canModifyRounds: true,
     pendingRoundAction: 'edit' as const,
   }));

@@ -1,5 +1,6 @@
-import type { RoomEvent, StateEvent, WidgetApi } from '@matrix-widget-toolkit/api';
-import { of, Subject } from 'rxjs';
+import type { RoomEvent, StateEvent } from '@matrix-widget-toolkit/api';
+import { mockWidgetApi, type MockedWidgetApi } from '@matrix-widget-toolkit/testing';
+import { Subject } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 
 import {
@@ -48,48 +49,42 @@ const memberEvent = (userId: string, membership: string): StateEvent<unknown> =>
   content: { membership },
 });
 
-let stateEvents: Subject<StateEvent<unknown>>;
-let roomEvents: Subject<RoomEvent<unknown>>;
+let widgetApi: MockedWidgetApi;
 let store: PlanningPokerStore;
 let disconnect: () => void;
 
 beforeEach(() => {
-  stateEvents = new Subject();
-  roomEvents = new Subject();
-  const widgetApi = {
-    widgetParameters: { userId: '@alice:example.org' },
-    observeStateEvents: vi.fn().mockReturnValue(stateEvents),
-    observeRoomEvents: vi.fn().mockReturnValue(roomEvents),
-  } as unknown as WidgetApi;
+  widgetApi = mockWidgetApi({ userId: '@alice:example.org', roomId: '!room:example.org' });
   store = createPlanningPokerStore(widgetApi);
   disconnect = store.getState().connect();
 });
 
 afterEach(() => {
   disconnect();
+  widgetApi.stop();
   vi.restoreAllMocks();
 });
 
 it('keeps cards hidden until their round arrives and clears them for a new round', () => {
-  roomEvents.next(cardEvent('$round', '5'));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '5'));
   expect(store.getState().cards).toEqual([]);
 
-  stateEvents.next(roundEvent('$round', true, 1));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
   expect(store.getState().cards).toEqual([
     { id: '$card', sender: '@alice:example.org', displayName: '@alice:example.org', value: '5' },
   ]);
 
-  stateEvents.next(roundEvent('$next-round', true, 3));
+  widgetApi.mockSendStateEvent(roundEvent('$next-round', true, 3));
   expect(store.getState().cards).toEqual([]);
 });
 
 it('ignores injected card values instead of replacing a valid vote', () => {
-  stateEvents.next(roundEvent('$round', true, 1));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
   const validCard = cardEvent('$round', '5');
-  roomEvents.next(validCard);
+  widgetApi.mockSendRoomEvent(validCard);
   const cards = store.getState().cards;
 
-  roomEvents.next({
+  widgetApi.mockSendRoomEvent({
     ...validCard,
     event_id: '$injected-card',
     origin_server_ts: 3,
@@ -101,13 +96,13 @@ it('ignores injected card values instead of replacing a valid vote', () => {
 });
 
 it('shows the replaced round cards after the round is closed', () => {
-  stateEvents.next(roundEvent('$round', true, 1));
-  roomEvents.next(cardEvent('$round', '8'));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '8'));
   const closedRound = {
     ...roundEvent('$closed-round', false, 3),
     unsigned: { replaces_state: '$round' },
   };
-  stateEvents.next(closedRound);
+  widgetApi.mockSendStateEvent(closedRound);
 
   expect(store.getState().cards).toEqual([
     { id: '$card', sender: '@alice:example.org', displayName: '@alice:example.org', value: '8' },
@@ -115,27 +110,27 @@ it('shows the replaced round cards after the round is closed', () => {
 });
 
 it('keeps votes associated with the original round through edits, reveals, and history replay', () => {
-  stateEvents.next(roundEvent('$round', true, 1));
-  roomEvents.next(cardEvent('$round', '8'));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '8'));
   for (const [eventId, active, timestamp] of [
     ['$edited', true, 3],
     ['$edited-again', true, 4],
     ['$closed', false, 5],
     ['$closed-edited', false, 6],
   ] as const) {
-    stateEvents.next({
+    widgetApi.mockSendStateEvent({
       ...roundEvent(eventId, active, timestamp),
       content: { active, label: 'Updated topic', round_id: '$round' },
     });
     expect(store.getState().cards[0]?.value).toBe('8');
   }
-  stateEvents.next(roundEvent('$new-round', true, 7));
+  widgetApi.mockSendStateEvent(roundEvent('$new-round', true, 7));
   expect(store.getState().cards).toEqual([]);
 });
 
 it('resolves cached votes when an edited round is the first state received', () => {
-  roomEvents.next(cardEvent('$original', '13'));
-  stateEvents.next({
+  widgetApi.mockSendRoomEvent(cardEvent('$original', '13'));
+  widgetApi.mockSendStateEvent({
     ...roundEvent('$edited', true, 3),
     content: { active: true, label: 'Updated topic', round_id: '$original' },
   });
@@ -146,12 +141,12 @@ it.each([undefined, null, 42, 'invalid', {}, { replaces_state: 42 }])(
   'ignores malformed replacement metadata: %j',
   (unsigned) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    stateEvents.next(roundEvent('$round', true, 1));
-    roomEvents.next(cardEvent('$round', '3'));
+    widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+    widgetApi.mockSendRoomEvent(cardEvent('$round', '3'));
     const cards = store.getState().cards;
 
     const closedRound = { ...roundEvent('$closed-round', false, 3), unsigned };
-    stateEvents.next(closedRound);
+    widgetApi.mockSendStateEvent(closedRound);
 
     expect(store.getState().cards).toBe(cards);
     expect(warn).toHaveBeenCalledWith('Unhandled planning poker round state');
@@ -159,6 +154,12 @@ it.each([undefined, null, 42, 'invalid', {}, { replaces_state: 42 }])(
 );
 
 it('unsubscribes on cleanup and can restart during a React StrictMode effect replay', () => {
+  disconnect();
+  const stateEvents = new Subject<StateEvent<unknown>>();
+  const roomEvents = new Subject<RoomEvent<unknown>>();
+  widgetApi.observeStateEvents.mockReturnValue(stateEvents);
+  widgetApi.observeRoomEvents.mockReturnValue(roomEvents);
+  disconnect = store.getState().connect();
   disconnect();
   expect(stateEvents.observed).toBe(false);
   expect(roomEvents.observed).toBe(false);
@@ -173,7 +174,7 @@ it('unsubscribes on cleanup and can restart during a React StrictMode effect rep
 });
 
 it('publishes the round and its cached cards in one consistent snapshot', () => {
-  roomEvents.next(cardEvent('$round', '5'));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '5'));
   const snapshots: { roundId: string | undefined; values: string[] }[] = [];
   const unsubscribe = store.subscribe((state) => {
     snapshots.push({
@@ -182,33 +183,39 @@ it('publishes the round and its cached cards in one consistent snapshot', () => 
     });
   });
 
-  stateEvents.next(roundEvent('$round', true, 1));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
 
   expect(snapshots).toEqual([{ roundId: '$round', values: ['5'] }]);
   unsubscribe();
 });
 
 it('keeps independent room stores isolated', () => {
-  const otherEvents = new Subject<StateEvent<unknown>>();
-  const otherApi = {
-    observeStateEvents: vi.fn().mockReturnValue(otherEvents),
-    observeRoomEvents: vi.fn().mockReturnValue(new Subject<RoomEvent<unknown>>()),
-  } as unknown as WidgetApi;
+  const otherApi = mockWidgetApi({ userId: '@bob:example.org', roomId: '!other:example.org' });
   const otherStore = createPlanningPokerStore(otherApi);
   const disconnectOther = otherStore.getState().connect();
 
-  stateEvents.next(roundEvent('$round', true, 1));
-  roomEvents.next(cardEvent('$round', '8'));
-  otherEvents.next(roundEvent('$other-round', true, 2));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '8'));
+  otherApi.mockSendStateEvent({
+    ...roundEvent('$other-round', true, 2),
+    room_id: '!other:example.org',
+  });
 
   expect(store.getState().round?.event_id).toBe('$round');
   expect(store.getState().cards[0]?.value).toBe('8');
   expect(otherStore.getState().round?.event_id).toBe('$other-round');
   expect(otherStore.getState().cards).toEqual([]);
   disconnectOther();
+  otherApi.stop();
 });
 
 it('does not duplicate subscriptions and makes old cleanup safe after reconnecting', () => {
+  disconnect();
+  const stateEvents = new Subject<StateEvent<unknown>>();
+  const roomEvents = new Subject<RoomEvent<unknown>>();
+  widgetApi.observeStateEvents.mockReturnValue(stateEvents);
+  widgetApi.observeRoomEvents.mockReturnValue(roomEvents);
+  disconnect = store.getState().connect();
   const oldDisconnect = disconnect;
   expect(store.getState().connect()).toBe(oldDisconnect);
   expect(stateEvents.observers).toHaveLength(4);
@@ -225,17 +232,16 @@ it('does not duplicate subscriptions and makes old cleanup safe after reconnecti
 });
 
 it('cleans up a partial connection if the SDK throws and allows reconnecting', () => {
-  const observeRoomEvents = vi
-    .fn()
+  disconnect();
+  const stateEvents = new Subject<StateEvent<unknown>>();
+  const roomEvents = new Subject<RoomEvent<unknown>>();
+  widgetApi.observeStateEvents.mockReturnValue(stateEvents);
+  widgetApi.observeRoomEvents
     .mockImplementationOnce(() => {
       throw new Error('Cannot subscribe');
     })
     .mockReturnValue(roomEvents);
-  const otherApi = {
-    observeStateEvents: vi.fn().mockReturnValue(stateEvents),
-    observeRoomEvents,
-  } as unknown as WidgetApi;
-  const otherStore = createPlanningPokerStore(otherApi);
+  const otherStore = createPlanningPokerStore(widgetApi);
   const initialObservers = stateEvents.observers.length;
 
   expect(() => otherStore.getState().connect()).toThrow('Cannot subscribe');
@@ -247,11 +253,11 @@ it('cleans up a partial connection if the SDK throws and allows reconnecting', (
 });
 
 it('updates member names without mutating a previously published card snapshot', () => {
-  stateEvents.next(roundEvent('$round', true, 1));
-  roomEvents.next(cardEvent('$round', '5'));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '5'));
   const previousCards = store.getState().cards;
 
-  stateEvents.next({
+  widgetApi.mockSendStateEvent({
     ...roundEvent('$member', true, 3),
     type: 'm.room.member',
     state_key: '@alice:example.org',
@@ -265,38 +271,42 @@ it('updates member names without mutating a previously published card snapshot',
 
 it('counts joined members once and updates the total when they leave or rejoin', () => {
   expect(store.getState().joinedMemberCount).toBe(0);
-  stateEvents.next(memberEvent('@alice:example.org', 'join'));
-  stateEvents.next(memberEvent('@bob:example.org', 'join'));
+  widgetApi.mockSendStateEvent(memberEvent('@alice:example.org', 'join'));
+  widgetApi.mockSendStateEvent(memberEvent('@bob:example.org', 'join'));
   expect(store.getState().joinedMemberCount).toBe(2);
-  stateEvents.next(memberEvent('@alice:example.org', 'join'));
+  widgetApi.mockSendStateEvent(memberEvent('@alice:example.org', 'join'));
   expect(store.getState().joinedMemberCount).toBe(2);
-  stateEvents.next(memberEvent('@bob:example.org', 'leave'));
+  widgetApi.mockSendStateEvent(memberEvent('@bob:example.org', 'leave'));
   expect(store.getState().joinedMemberCount).toBe(1);
-  stateEvents.next(memberEvent('@bob:example.org', 'join'));
+  widgetApi.mockSendStateEvent(memberEvent('@bob:example.org', 'join'));
   expect(store.getState().joinedMemberCount).toBe(2);
 });
 
 it.each(['invite', 'knock', 'leave', 'ban'])(
   'does not count %s memberships as active room members',
   (membership) => {
-    stateEvents.next(memberEvent('@alice:example.org', 'join'));
-    stateEvents.next(memberEvent('@bob:example.org', membership));
+    widgetApi.mockSendStateEvent(memberEvent('@alice:example.org', 'join'));
+    widgetApi.mockSendStateEvent(memberEvent('@bob:example.org', membership));
     expect(store.getState().joinedMemberCount).toBe(1);
-    stateEvents.next(memberEvent('@alice:example.org', membership));
+    widgetApi.mockSendStateEvent(memberEvent('@alice:example.org', membership));
     expect(store.getState().joinedMemberCount).toBe(0);
   },
 );
 
 it('counts a changed vote once and clears votes, but not membership, for a new round', () => {
-  stateEvents.next(memberEvent('@alice:example.org', 'join'));
-  stateEvents.next(memberEvent('@bob:example.org', 'join'));
-  stateEvents.next(roundEvent('$round', true, 1));
-  roomEvents.next(cardEvent('$round', '5'));
-  roomEvents.next({ ...cardEvent('$round', '8'), event_id: '$updated-card', origin_server_ts: 3 });
+  widgetApi.mockSendStateEvent(memberEvent('@alice:example.org', 'join'));
+  widgetApi.mockSendStateEvent(memberEvent('@bob:example.org', 'join'));
+  widgetApi.mockSendStateEvent(roundEvent('$round', true, 1));
+  widgetApi.mockSendRoomEvent(cardEvent('$round', '5'));
+  widgetApi.mockSendRoomEvent({
+    ...cardEvent('$round', '8'),
+    event_id: '$updated-card',
+    origin_server_ts: 3,
+  });
   expect(store.getState().cards).toHaveLength(1);
   expect(store.getState().cards[0]?.value).toBe('8');
   expect(store.getState().joinedMemberCount).toBe(2);
-  stateEvents.next(roundEvent('$new-round', true, 4));
+  widgetApi.mockSendStateEvent(roundEvent('$new-round', true, 4));
   expect(store.getState().cards).toHaveLength(0);
   expect(store.getState().joinedMemberCount).toBe(2);
 });
@@ -309,11 +319,11 @@ const powerEvent = (content: unknown): StateEvent<unknown> => ({
 
 it('starts with disabled controls until permission state arrives and reacts to updates', () => {
   expect(store.getState().canModifyRounds).toBe(false);
-  stateEvents.next(powerEvent({ users: { '@alice:example.org': 50 } }));
+  widgetApi.mockSendStateEvent(powerEvent({ users: { '@alice:example.org': 50 } }));
   expect(store.getState().canModifyRounds).toBe(true);
-  stateEvents.next(powerEvent({ users: { '@alice:example.org': 49 } }));
+  widgetApi.mockSendStateEvent(powerEvent({ users: { '@alice:example.org': 49 } }));
   expect(store.getState().canModifyRounds).toBe(false);
-  stateEvents.next(powerEvent({ users_default: 75, state_default: 75 }));
+  widgetApi.mockSendStateEvent(powerEvent({ users_default: 75, state_default: 75 }));
   expect(store.getState().canModifyRounds).toBe(true);
 });
 
@@ -328,26 +338,22 @@ it.each([
 ])(
   'compares initial power levels using Matrix defaults and event overrides: %j',
   (content, allowed) => {
-    const api = {
-      widgetParameters: { userId: '@alice:example.org' },
-      observeStateEvents: vi.fn((type: string) =>
-        type === 'm.room.power_levels' ? of(powerEvent(content)) : new Subject(),
-      ),
-      observeRoomEvents: vi.fn().mockReturnValue(new Subject()),
-    } as unknown as WidgetApi;
+    const api = mockWidgetApi({ userId: '@alice:example.org', roomId: '!room:example.org' });
+    api.mockSendStateEvent(powerEvent(content));
     const initialStore = createPlanningPokerStore(api);
     const stop = initialStore.getState().connect();
     expect(initialStore.getState().canModifyRounds).toBe(allowed);
     stop();
+    api.stop();
   },
 );
 
 it.each(['@alice:example.org', '@bob:example.org'])(
   'recognizes room version 12 creators, including additional creators: %s',
   (creator) => {
-    stateEvents.next(powerEvent({ state_default: 1000 }));
+    widgetApi.mockSendStateEvent(powerEvent({ state_default: 1000 }));
     expect(store.getState().canModifyRounds).toBe(false);
-    stateEvents.next({
+    widgetApi.mockSendStateEvent({
       ...roundEvent('$create', false, 1),
       type: 'm.room.create',
       sender: creator,
@@ -358,13 +364,12 @@ it.each(['@alice:example.org', '@bob:example.org'])(
 );
 
 it('does not infer permission without the current user ID', () => {
-  const api = {
-    widgetParameters: {},
-    observeStateEvents: vi.fn().mockReturnValue(of(powerEvent({ state_default: 0 }))),
-    observeRoomEvents: vi.fn().mockReturnValue(new Subject()),
-  } as unknown as WidgetApi;
+  const api = mockWidgetApi({ roomId: '!room:example.org' });
+  Object.defineProperty(api, 'widgetParameters', { value: {} });
+  api.mockSendStateEvent(powerEvent({ state_default: 0 }));
   const anonymousStore = createPlanningPokerStore(api);
   const stop = anonymousStore.getState().connect();
   expect(anonymousStore.getState().canModifyRounds).toBe(false);
   stop();
+  api.stop();
 });
